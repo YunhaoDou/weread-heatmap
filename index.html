@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WeRead Heatmap</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; max-width: 980px; margin: 40px auto; padding: 20px; color: #2c3e50; background: #fff; }
+  h1 { font-weight: 500; margin: 0 0 8px; }
+  .subtitle { color: #7f8c8d; margin-top: 0; }
+  .controls { display: flex; gap: 20px; align-items: center; margin: 28px 0 20px; flex-wrap: wrap; }
+  .controls label { font-size: 14px; }
+  .controls select, .controls input[type=file] { padding: 6px 10px; border: 1px solid #dcdde1; border-radius: 4px; font-size: 14px; background: #fff; }
+  #status { color: #7f8c8d; font-size: 13px; }
+  .heatmap-wrap { overflow-x: auto; padding: 8px 0; }
+  .legend { display: flex; align-items: center; gap: 6px; justify-content: flex-end; margin-top: 4px; font-size: 12px; color: #7f8c8d; }
+  .legend-cells { display: flex; gap: 3px; }
+  .legend-cell { width: 12px; height: 12px; border-radius: 2px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin: 32px 0; }
+  .stat-card { background: #f8f9fa; padding: 18px; border-radius: 8px; text-align: center; }
+  .stat-value { font-size: 26px; font-weight: 600; color: #239a3b; }
+  .stat-label { color: #7f8c8d; font-size: 13px; margin-top: 6px; }
+  .cell { stroke: #fff; cursor: pointer; transition: stroke 0.1s; }
+  .cell:hover { stroke: #2c3e50; stroke-width: 1.5; }
+  .month-label { font-size: 11px; fill: #7f8c8d; }
+  .day-label { font-size: 10px; fill: #95a5a6; }
+  footer { margin-top: 40px; color: #95a5a6; font-size: 12px; text-align: center; }
+  footer a { color: #239a3b; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+
+<h1>WeRead Heatmap</h1>
+<p class="subtitle">每日阅读时长热力图。颜色越深 = 阅读时间越长。基于微信读书 Skill 输出数据。</p>
+
+<div class="controls">
+  <label>年份: <select id="year"></select></label>
+  <label>导入数据: <input type="file" id="dataFile" accept=".json"></label>
+  <span id="status"></span>
+</div>
+
+<div class="heatmap-wrap"><svg id="heatmap" width="900" height="160" aria-label="Reading heatmap"></svg></div>
+<div class="legend">少 <span class="legend-cells"></span> 多</div>
+
+<div class="stats">
+  <div class="stat-card"><div class="stat-value" id="totalMin">0</div><div class="stat-label">总分钟</div></div>
+  <div class="stat-card"><div class="stat-value" id="totalDays">0</div><div class="stat-label">阅读天数</div></div>
+  <div class="stat-card"><div class="stat-value" id="longest">0</div><div class="stat-label">最长连读 (天)</div></div>
+  <div class="stat-card"><div class="stat-value" id="avg">0</div><div class="stat-label">日均 (分钟)</div></div>
+</div>
+
+<footer>
+  Built with the official WeRead Agent Skill API.
+  <a href="https://github.com/YunhaoDou/weread-heatmap">GitHub</a>
+</footer>
+
+<script>
+const COLORS = ['#ebedf0', '#c6e48b', '#7bc96f', '#239a3b', '#196127'];
+
+function getColor(minutes) {
+  if (!minutes || minutes === 0) return COLORS[0];
+  if (minutes < 15) return COLORS[1];
+  if (minutes < 45) return COLORS[2];
+  if (minutes < 90) return COLORS[3];
+  return COLORS[4];
+}
+
+function renderHeatmap(data, year) {
+  const svg = document.getElementById('heatmap');
+  svg.innerHTML = '';
+  const ns = 'http://www.w3.org/2000/svg';
+  const cellSize = 12;
+  const gap = 2;
+  const leftPad = 30;
+  const topPad = 22;
+
+  const start = new Date(year, 0, 1);
+  const firstSunday = new Date(start);
+  firstSunday.setDate(start.getDate() - start.getDay());
+
+  ['Mon', 'Wed', 'Fri'].forEach((label, i) => {
+    const t = document.createElementNS(ns, 'text');
+    t.setAttribute('x', 0);
+    t.setAttribute('y', topPad + (i * 2 + 1) * (cellSize + gap) + 8);
+    t.setAttribute('class', 'day-label');
+    t.textContent = label;
+    svg.appendChild(t);
+  });
+
+  const monthLabels = {};
+  for (let w = 0; w < 53; w++) {
+    for (let d = 0; d < 7; d++) {
+      const date = new Date(firstSunday);
+      date.setDate(firstSunday.getDate() + w * 7 + d);
+      if (date.getFullYear() !== year) continue;
+
+      const yyyy = date.getFullYear();
+      const mm = String(date.getMonth() + 1).padStart(2, '0');
+      const dd = String(date.getDate()).padStart(2, '0');
+      const key = yyyy + '-' + mm + '-' + dd;
+      const minutes = data[key] || 0;
+
+      const rect = document.createElementNS(ns, 'rect');
+      rect.setAttribute('x', leftPad + w * (cellSize + gap));
+      rect.setAttribute('y', topPad + d * (cellSize + gap));
+      rect.setAttribute('width', cellSize);
+      rect.setAttribute('height', cellSize);
+      rect.setAttribute('rx', 2);
+      rect.setAttribute('fill', getColor(minutes));
+      rect.setAttribute('class', 'cell');
+      const title = document.createElementNS(ns, 'title');
+      title.textContent = key + ': ' + minutes + ' 分钟';
+      rect.appendChild(title);
+      svg.appendChild(rect);
+
+      const m = date.getMonth();
+      if (!(m in monthLabels) && d === 0) {
+        monthLabels[m] = leftPad + w * (cellSize + gap);
+      }
+    }
+  }
+
+  const monthNames = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+  for (const m in monthLabels) {
+    const t = document.createElementNS(ns, 'text');
+    t.setAttribute('x', monthLabels[m]);
+    t.setAttribute('y', topPad - 6);
+    t.setAttribute('class', 'month-label');
+    t.textContent = monthNames[m];
+    svg.appendChild(t);
+  }
+
+  let total = 0, days = 0;
+  for (const k in data) {
+    if (k.startsWith(year + '-') && data[k] > 0) {
+      total += data[k];
+      days++;
+    }
+  }
+  document.getElementById('totalMin').textContent = total;
+  document.getElementById('totalDays').textContent = days;
+  document.getElementById('avg').textContent = days ? Math.round(total / days) : 0;
+
+  let longest = 0, current = 0;
+  for (let d = new Date(year, 0, 1); d.getFullYear() === year; d.setDate(d.getDate() + 1)) {
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const k = yyyy + '-' + mm + '-' + dd;
+    if (data[k] && data[k] > 0) {
+      current++;
+      if (current > longest) longest = current;
+    } else {
+      current = 0;
+    }
+  }
+  document.getElementById('longest').textContent = longest;
+}
+
+const legendCells = document.querySelector('.legend-cells');
+COLORS.forEach(c => {
+  const d = document.createElement('div');
+  d.className = 'legend-cell';
+  d.style.background = c;
+  legendCells.appendChild(d);
+});
+
+let currentData = {};
+
+function initYearSelector() {
+  const years = new Set();
+  for (const k in currentData) years.add(parseInt(k.slice(0, 4)));
+  const sel = document.getElementById('year');
+  sel.innerHTML = '';
+  [...years].sort().forEach(y => {
+    const opt = document.createElement('option');
+    opt.value = y;
+    opt.textContent = y;
+    sel.appendChild(opt);
+  });
+  if (years.size > 0) {
+    sel.value = Math.max(...years);
+    renderHeatmap(currentData, parseInt(sel.value));
+  }
+}
+
+async function loadSampleData() {
+  try {
+    const r = await fetch('sample-data.json');
+    if (!r.ok) throw new Error('fetch failed');
+    currentData = await r.json();
+    document.getElementById('status').textContent = 'sample-data.json 已加载';
+    initYearSelector();
+  } catch (e) {
+    document.getElementById('status').textContent = '未找到 sample-data.json,请通过上方按钮导入数据';
+  }
+}
+
+document.getElementById('year').addEventListener('change', e => {
+  renderHeatmap(currentData, parseInt(e.target.value));
+});
+
+document.getElementById('dataFile').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    try {
+      currentData = JSON.parse(ev.target.result);
+      document.getElementById('status').textContent = file.name + ' 已加载';
+      initYearSelector();
+    } catch (err) {
+      document.getElementById('status').textContent = 'JSON 解析失败: ' + err.message;
+    }
+  };
+  reader.readAsText(file);
+});
+
+loadSampleData();
+</script>
+
+</body>
+</html>
